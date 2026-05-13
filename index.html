@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OXC WASM Playground</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: monospace; background: #1e1e1e; color: #d4d4d4; height: 100dvh; display: flex; flex-direction: column; }
+
+    header { padding: 10px 16px; background: #252526; border-bottom: 1px solid #333; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    header h1 { font-size: 13px; color: #ccc; flex: 1; }
+    #status { font-size: 11px; padding: 3px 8px; border-radius: 4px; background: #333; color: #999; }
+    #status.ready { background: #1a3a1a; color: #4ec94e; }
+    #status.error { background: #3a1a1a; color: #f55; }
+
+    .tabs { display: flex; background: #252526; border-bottom: 1px solid #333; flex-shrink: 0; }
+    .tab { padding: 6px 14px; font-size: 11px; color: #888; cursor: pointer; border-bottom: 2px solid transparent; text-transform: uppercase; letter-spacing: 0.5px; }
+    .tab.active { color: #ccc; border-bottom-color: #007acc; }
+
+    .panes { display: flex; flex: 1; overflow: hidden; }
+    .pane { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+    .pane + .pane { border-left: 1px solid #333; }
+    .pane-label { padding: 5px 12px; font-size: 10px; color: #666; background: #252526; border-bottom: 1px solid #2a2a2a; text-transform: uppercase; letter-spacing: 0.8px; flex-shrink: 0; }
+
+    textarea { flex: 1; padding: 14px; font-family: monospace; font-size: 12px; background: #1e1e1e; color: #9cdcfe; border: none; outline: none; resize: none; line-height: 1.7; }
+    #output { flex: 1; padding: 14px; font-size: 11px; line-height: 1.6; overflow: auto; white-space: pre; color: #ce9178; }
+    #output.errors { color: #f55; }
+    #output.ok { color: #b5cea8; }
+
+    #loading { display: flex; align-items: center; justify-content: center; flex: 1; color: #666; font-size: 12px; gap: 8px; }
+    .spinner { width: 16px; height: 16px; border: 2px solid #333; border-top-color: #007acc; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>OXC WASM — AST Explorer</h1>
+    <span id="status">loading...</span>
+  </header>
+  <div class="tabs">
+    <div class="tab active" data-tab="ast">AST (programJson)</div>
+    <div class="tab" data-tab="errors">Errors</div>
+    <div class="tab" data-tab="comments">Comments</div>
+  </div>
+  <div class="panes">
+    <div class="pane">
+      <div class="pane-label">JavaScript / TypeScript</div>
+      <textarea id="input" spellcheck="false">// Escribe cualquier JS o TS aquí
+const greet = (name: string): string => {
+  return `Hello, ${name}!`;
+};
+
+interface User {
+  id: number;
+  name: string;
+}
+
+const users: User[] = [
+  { id: 1, name: "Alice" },
+  { id: 2, name: "Bob" },
+];
+
+export { greet, users };
+</textarea>
+    </div>
+    <div class="pane">
+      <div class="pane-label" id="output-label">output</div>
+      <div id="loading"><div class="spinner"></div> inicializando OXC WASM...</div>
+      <div id="output" style="display:none"></div>
+    </div>
+  </div>
+
+  <script>
+    // Tab switching
+    let activeTab = 'ast';
+    document.querySelectorAll('.tab').forEach(t => {
+      t.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+        t.classList.add('active');
+        activeTab = t.dataset.tab;
+        if (window._lastResult) renderResult(window._lastResult);
+      });
+    });
+
+    function renderResult(result) {
+      const out = document.getElementById('output');
+      out.className = '';
+      if (activeTab === 'ast') {
+        try {
+          const ast = JSON.parse(result.programJson);
+          out.textContent = JSON.stringify(ast, null, 2);
+          out.className = 'ok';
+        } catch(e) {
+          out.textContent = result.programJson;
+        }
+      } else if (activeTab === 'errors') {
+        const errs = Array.from(result.errors || []);
+        out.textContent = errs.length ? errs.map(e => String(e)).join('\n\n') : '✓ No errors';
+        out.className = errs.length ? 'errors' : 'ok';
+      } else if (activeTab === 'comments') {
+        const comments = Array.from(result.comments || []);
+        out.textContent = comments.length
+          ? JSON.stringify(comments, null, 2)
+          : '(no comments)';
+      }
+    }
+  </script>
+
+  <script type="module">
+    const statusEl = document.getElementById('status');
+    const inputEl = document.getElementById('input');
+    const outputEl = document.getElementById('output');
+    const loadingEl = document.getElementById('loading');
+
+    const WASM_URL = 'https://cdn.jsdelivr.net/npm/@oxc-parser/wasm/web/oxc_parser_wasm_bg.wasm';
+
+    try {
+      const mod = await import('https://esm.sh/@oxc-parser/wasm');
+      await mod.default(WASM_URL);
+      statusEl.textContent = 'OXC ready ✓';
+      statusEl.className = 'ready';
+      loadingEl.style.display = 'none';
+      outputEl.style.display = 'block';
+
+      function parse(code) {
+        let result;
+        try { result = mod.parseSync(code, {}); }
+        catch { result = mod.parseSync(code); }
+        window._lastResult = result;
+        renderResult(result);
+      }
+
+      parse(inputEl.value);
+      inputEl.addEventListener('input', () => parse(inputEl.value));
+
+    } catch(e) {
+      statusEl.textContent = 'error';
+      statusEl.className = 'error';
+      loadingEl.style.display = 'none';
+      outputEl.style.display = 'block';
+      outputEl.textContent = 'Error: ' + e.message;
+      outputEl.className = 'errors';
+    }
+  </script>
+</body>
+</html>
